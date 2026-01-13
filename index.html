@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simple Chat</title>
+
+<style>
+body{margin:0;font-family:sans-serif;background:#020617;color:#e5e7eb}
+header{display:flex;align-items:center;padding:10px;border-bottom:1px solid #1f2937}
+button,input{background:#020617;color:#e5e7eb;border:1px solid #1f2937;border-radius:6px;padding:6px}
+#layout{display:grid;grid-template-columns:260px 1fr;height:calc(100vh - 50px)}
+#sidebar{border-right:1px solid #1f2937;padding:10px;display:flex;flex-direction:column}
+.chatItem{padding:8px;border-bottom:1px solid #1f2937;cursor:pointer}
+.chatItem:hover{background:#020617}
+#messages{flex:1;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:8px}
+
+.bubble{
+ max-width:70%;
+ padding:8px 10px;
+ border-radius:12px;
+ word-wrap:break-word
+}
+.me{align-self:flex-end;background:#2563eb}
+.them{align-self:flex-start;background:#374151}
+.username{font-size:12px;opacity:.7;margin-bottom:2px}
+
+#callPopup{
+ position:fixed;inset:0;
+ background:rgba(0,0,0,.7);
+ display:none;align-items:center;justify-content:center
+}
+#callBox{
+ background:#020617;padding:20px;border-radius:12px;
+ text-align:center
+}
+</style>
+</head>
+
+<body>
+
+<header>
+<strong>Simple Chat</strong>
+<span id="user" style="margin-left:auto"></span>
+</header>
+
+<div id="layout">
+<div id="sidebar">
+<button onclick="createChat()">➕ Create Chat</button>
+<button onclick="blockUser()">🚫 Block User</button>
+<div id="chats"></div>
+</div>
+
+<div style="display:flex;flex-direction:column">
+<div id="messages"></div>
+<div style="display:flex;gap:6px;padding:10px">
+<input id="msg" placeholder="Message..." style="flex:1">
+<button onclick="send()">Send</button>
+</div>
+</div>
+</div>
+
+<!-- Incoming Call UI -->
+<div id="callPopup">
+ <div id="callBox">
+  <h3>Incoming Call</h3>
+  <button onclick="acceptCall()">Accept</button>
+  <button onclick="endCall()">Decline</button>
+ </div>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+import {
+ getFirestore, collection, doc, addDoc, setDoc, getDoc,
+ onSnapshot, query, where, getDocs
+} from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+const firebaseConfig = {
+ apiKey: "AIzaSyCufn5lJsYRhTyMpOSJL3o0AjUlGFgBdI8",
+ authDomain: "simple-chat-77c11.firebaseapp.com",
+ projectId: "simple-chat-77c11"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+let me, currentChat, myUsername, blocked=[];
+
+signInWithPopup(auth, new GoogleAuthProvider());
+
+onAuthStateChanged(auth, async u => {
+ if(!u) return;
+ me=u;
+ const snap = await getDoc(doc(db,"users",me.uid));
+ if(!snap.exists()){
+  myUsername=prompt("Choose username").toLowerCase();
+  await setDoc(doc(db,"users",me.uid),{
+   username:myUsername,blocked:[]
+  });
+ }else{
+  myUsername=snap.data().username;
+  blocked=snap.data().blocked||[];
+ }
+ user.textContent=myUsername;
+ loadChats();
+});
+
+function loadChats(){
+ const q=query(collection(db,"chats"),where("members","array-contains",me.uid));
+ onSnapshot(q,s=>{
+  chats.innerHTML="";
+  s.forEach(d=>{
+   const div=document.createElement("div");
+   div.className="chatItem";
+   div.textContent=d.data().name;
+   div.onclick=()=>openChat(d.id);
+   chats.appendChild(div);
+  });
+ });
+}
+
+window.createChat=async()=>{
+ const names=prompt("Usernames (comma separated)");
+ if(!names)return;
+ const users=[me.uid];
+ let label=[];
+ for(const n of names.split(",")){
+  const q=query(collection(db,"users"),where("username","==",n.trim().toLowerCase()));
+  const s=await getDocs(q);
+  if(!s.empty){
+   users.push(s.docs[0].id);
+   label.push(n.trim());
+  }
+ }
+ const ref=await addDoc(collection(db,"chats"),{
+  name:label.join(", "),
+  members:users
+ });
+ openChat(ref.id);
+};
+
+function openChat(id){
+ currentChat=id;
+ onSnapshot(collection(db,"chats",id,"messages"),snap=>{
+  messages.innerHTML="";
+  snap.forEach(d=>{
+   const m=d.data();
+   if(blocked.includes(m.from))return;
+   const wrap=document.createElement("div");
+   wrap.className="bubble "+(m.from===me.uid?"me":"them");
+   const u=document.createElement("div");
+   u.className="username";
+   u.textContent=m.username;
+   const t=document.createElement("div");
+   t.textContent=m.text;
+   wrap.append(u,t);
+   messages.appendChild(wrap);
+  });
+  messages.scrollTop=messages.scrollHeight;
+ });
+}
+
+window.send=()=>{
+ if(!currentChat||!msg.value)return;
+ addDoc(collection(db,"chats",currentChat,"messages"),{
+  from:me.uid,
+  username:myUsername,
+  text:msg.value,
+  ts:Date.now()
+ });
+ msg.value="";
+};
+
+window.blockUser=async()=>{
+ const uname=prompt("Username to block");
+ if(!uname)return;
+ const q=query(collection(db,"users"),where("username","==",uname.toLowerCase()));
+ const s=await getDocs(q);
+ if(s.empty)return alert("User not found");
+ blocked.push(s.docs[0].id);
+ await setDoc(doc(db,"users",me.uid),{
+  username:myUsername,blocked
+ });
+ alert("User blocked");
+};
+
+// 📞 Call UI placeholder
+window.acceptCall=()=>callPopup.style.display="none";
+window.endCall=()=>callPopup.style.display="none";
+
+// demo trigger
+setTimeout(()=>callPopup.style.display="flex",15000);
+</script>
+
+</body>
+</html>
